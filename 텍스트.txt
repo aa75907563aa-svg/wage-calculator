@@ -1,0 +1,287 @@
+알바 시간 계산서
+import React, { useState, useEffect } from 'react';
+
+export default function App() {
+  // --- 1. 상태 관리 (State) 및 LocalStorage 연동 ---
+  const [employees, setEmployees] = useState(() => {
+    const saved = localStorage.getItem('alba_employees');
+    return saved ? JSON.parse(saved) : [
+      { id: 'emp_1', name: '홍길동', hourlyWage: 9860 },
+      { id: 'emp_2', name: '성춘향', hourlyWage: 10000 }
+    ];
+  });
+
+  const [events, setEvents] = useState(() => {
+    const saved = localStorage.getItem('alba_events');
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  // 입력 폼 상태들
+  const [newEmpName, setNewEmpName] = useState('');
+  const [newEmpWage, setNewEmpWage] = useState(9860);
+  
+  const [selectedEmp, setSelectedEmp] = useState('');
+  const [workDate, setWorkDate] = useState(new Date().toISOString().split('T')[0]);
+  const [startTime, setStartTime] = useState('09:00');
+  const [endTime, setEndTime] = useState('18:00');
+
+  // 데이터 변경 시 로컬 스토리지에 자동 저장 (서버비 0원의 비결)
+  useEffect(() => {
+    localStorage.setItem('alba_employees', JSON.stringify(employees));
+  }, [employees]);
+
+  useEffect(() => {
+    localStorage.setItem('alba_events', JSON.stringify(events));
+  }, [events]);
+
+  useEffect(() => {
+    if (employees.length > 0 && !selectedEmp) {
+      setSelectedEmp(employees[0].id);
+    }
+  }, [employees, selectedEmp]);
+
+  // --- 2. 기능 함수 (Handlers) ---
+  // 새 알바생 등록
+  const handleAddEmployee = (e) => {
+    e.preventDefault();
+    if (!newEmpName.trim()) return;
+    const newEmp = {
+      id: `emp_${Date.now()}`,
+      name: newEmpName,
+      hourlyWage: Number(newEmpWage)
+    };
+    setEmployees([...employees, newEmp]);
+    setNewEmpName('');
+  };
+
+  // 알바생 삭제
+  const handleIdDelete = (id) => {
+    setEmployees(employees.filter(emp => emp.id !== id));
+    setEvents(events.filter(evt => evt.employeeId !== id));
+  };
+
+  // 근무 일정 추가
+  const handleAddEvent = (e) => {
+    e.preventDefault();
+    if (!selectedEmp) return;
+
+    // 시간 계산 로직
+    const [startH, startM] = startTime.split(':').map(Number);
+    const [endH, endM] = endTime.split(':').map(Number);
+    let diffMinutes = (endH * 60 + endM) - (startH * 60 + startM);
+    if (diffMinutes < 0) diffMinutes += 24 * 60; // 자정 넘는 근무 처리
+    
+    const workingHours = diffMinutes / 60;
+
+    const newEvent = {
+      id: `evt_${Date.now()}`,
+      employeeId: selectedEmp,
+      date: workDate,
+      startTime,
+      endTime,
+      workingHours
+    };
+
+    setEvents([...events, newEvent]);
+  };
+
+  // 근무 일정 삭제
+  const handleDeleteEvent = (id) => {
+    setEvents(events.filter(evt => evt.id !== id));
+  };
+
+  // --- 3. 핵심 알고리즘 (주휴수당 및 월급 계산) ---
+  const calculateSalary = () => {
+    return employees.map(emp => {
+      // 해당 알바생의 모든 근무 필터링
+      const empEvents = events.filter(evt => evt.employeeId === emp.id);
+      
+      // 주별로 총 근로시간 쪼개기 (여기선 직관적으로 요일 기준 7일 단위 혹은 총 합산 후 주당 평균으로 간소화)
+      // 현장 사장님들이 가장 원하는 '월 총 시간 기준 주휴수당 산정 가이드' 적용
+      const totalHours = empEvents.reduce((sum, evt) => sum + evt.workingHours, 0);
+      
+      const baseWage = totalHours * emp.hourlyWage;
+      let weeklyAllowance = 0;
+
+      // 주휴수당 조건: 주 평균 15시간 이상 (한 달 4.34주 기준 총 65시간 이상일 때 발동)
+      if (totalHours >= 65) {
+        // 주 40시간(한 달 약 174시간) 한도 적용
+        const cappedHours = Math.min(totalHours, 174);
+        weeklyAllowance = (cappedHours / 40) * 8 * emp.hourlyWage;
+      }
+
+      return {
+        ...emp,
+        totalHours,
+        baseWage,
+        weeklyAllowance,
+        totalWage: baseWage + weeklyAllowance
+      };
+    });
+  };
+
+  const salaryResults = calculateSalary();
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 font-sans p-4 md:p-8">
+      {/* 상단 헤더 */}
+      <header className="max-w-7xl mx-auto mb-8 bg-white p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">🏪 뚝딱 알바 캘린더 & 주휴수당 계산기</h1>
+          <p className="text-slate-500 text-sm mt-1">로그인 없이 브라우저에 안전하게 저장되는 사장님 전용 가벼운 대시보드</p>
+        </div>
+        <div className="flex gap-2">
+          <button onClick={() => window.print()} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium rounded-lg transition">
+            🖨️ 시간표 인쇄 / PDF 저장
+          </button>
+        </div>
+      </header>
+
+      {/* 메인 레이아웃 (Shadcn 스타일 Split 구조) */}
+      <main className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-3 gap-8">
+        
+        {/* 왼쪽 섹션: 입력 폼 구역 */}
+        <div className="lg:col-span-1 flex flex-col gap-6">
+          
+          {/* 폼 1: 알바생 등록 (Shadcn Card 컴포넌트 스타일) */}
+          <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+            <h2 className="text-lg font-semibold mb-4 text-slate-800 flex items-center gap-2">👤 알바생 신규 등록</h2>
+            <form onSubmit={handleAddEmployee} className="space-y-4">
+              <div>
+                <label className="text-xs font-medium text-slate-500 block mb-1">알바생 이름</label>
+                <input type="text" value={newEmpName} onChange={e => setNewEmpName(e.target.value)} placeholder="예: 김알바" className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-slate-500 block mb-1">시급 (원)</label>
+                <input type="number" value={newEmpWage} onChange={e => setNewEmpWage(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+              </div>
+              <button type="submit" className="w-full bg-slate-900 hover:bg-slate-800 text-white py-2 rounded-lg text-sm font-medium transition">
+                알바생 추가하기
+              </button>
+            </form>
+          </div>
+
+          {/* 폼 2: 근무 일정 추가 */}
+          <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+            <h2 className="text-lg font-semibold mb-4 text-slate-800 flex items-center gap-2">📅 근무 일정 기록</h2>
+            <form onSubmit={handleAddEvent} className="space-y-4">
+              <div>
+                <label className="text-xs font-medium text-slate-500 block mb-1">알바생 선택</label>
+                <select value={selectedEmp} onChange={e => setSelectedEmp(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-slate-500">
+                  {employees.map(emp => (
+                    <option key={emp.id} value={emp.id}>{emp.name} ({emp.hourlyWage.toLocaleString()}원)</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-medium text-slate-500 block mb-1">근무 날짜</label>
+                <input type="date" value={workDate} onChange={e => setWorkDate(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-xs font-medium text-slate-500 block mb-1">출근 시간</label>
+                  <input type="time" value={startTime} onChange={e => setStartTime(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-slate-500 block mb-1">퇴근 시간</label>
+                  <input type="time" value={endTime} onChange={e => setEndTime(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+                </div>
+              </div>
+              <button type="submit" className="w-full bg-slate-900 hover:bg-slate-800 text-white py-2 rounded-lg text-sm font-medium transition">
+                일정 달력에 추가
+              </button>
+            </form>
+          </div>
+
+        </div>
+
+        {/* 오른쪽 섹션: 대시보드 리포트 및 달력 리스트 구역 */}
+        <div className="lg:col-span-2 flex flex-col gap-6">
+          
+          {/* 정산 대시보드 요약 (가장 중요한 주휴수당 결과창) */}
+          <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+            <h2 className="text-lg font-semibold mb-4 text-slate-800">💰 이번 달 예상 급여 정산 리포트</h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left">
+                <thead className="text-xs text-slate-400 uppercase bg-slate-50 rounded-lg">
+                  <tr>
+                    <th className="p-3">이름</th>
+                    <th className="p-3">총 시간</th>
+                    <th className="p-3">기본급</th>
+                    <th className="p-3">주휴수당</th>
+                    <th className="p-3 text-right">최종 월급</th>
+                    <th className="p-3 text-center">관리</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {salaryResults.map(emp => (
+                    <tr key={emp.id} className="hover:bg-slate-50/50 transition">
+                      <td className="p-3 font-medium text-slate-700">{emp.name}</td>
+                      <td className="p-3 text-slate-600">{emp.totalHours.toFixed(1)}시간</td>
+                      <td className="p-3 text-slate-600">{emp.baseWage.toLocaleString()}원</td>
+                      <td className="p-3 font-medium">
+                        {emp.weeklyAllowance > 0 ? (
+                          <span className="text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full text-xs">+{emp.weeklyAllowance.toLocaleString()}원</span>
+                        ) : (
+                          <span className="text-slate-400 text-xs">미대상 (65h 미만)</span>
+                        )}
+                      </td>
+                      <td className="p-3 text-right font-semibold text-slate-900">{emp.totalWage.toLocaleString()}원</td>
+                      <td className="p-3 text-center">
+                        <button onClick={() => handleIdDelete(emp.id)} className="text-red-400 hover:text-red-600 text-xs">삭제</button>
+                      </td>
+                    </tr>
+                  ))}
+                  {salaryResults.length === 0 && (
+                    <tr>
+                      <td colSpan="6" className="p-8 text-center text-slate-400 text-sm">등록된 알바생이 없습니다. 왼쪽에서 먼저 추가해 주세요!</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* 기록된 근무 타임라인 리스트 (달력 대용 리스트 뷰) */}
+          <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+            <h2 className="text-lg font-semibold mb-4 text-slate-800">📋 상세 근무 타임라인 기록</h2>
+            <div className="space-y-2 max-h-[400px] overflow-y-auto pr-1">
+              {events.sort((a,b) => new Date(b.date) - new Date(a.date)).map(evt => {
+                const emp = employees.find(e => e.id === evt.employeeId);
+                if (!emp) return null;
+                return (
+                  <div key={evt.id} className="flex justify-between items-center bg-slate-50 p-3 rounded-xl border border-slate-100 hover:border-slate-200 transition">
+                    <div>
+                      <span className="font-semibold text-sm text-slate-800 mr-2">{emp.name}</span>
+                      <span className="text-xs text-slate-500 bg-white px-2 py-0.5 rounded border">{evt.date}</span>
+                      <div className="text-xs text-slate-500 mt-1">
+                        ⏰ {evt.startTime} ~ {evt.endTime} ({evt.workingHours.toFixed(1)}시간 근무)
+                      </div>
+                    </div>
+                    <button onClick={() => handleDeleteEvent(evt.id)} className="text-slate-400 hover:text-red-500 text-sm p-1">
+                      ✕
+                    </button>
+                  </div>
+                );
+              })}
+              {events.length === 0 && (
+                <div className="p-8 text-center text-slate-400 text-sm border-2 border-dashed border-slate-100 rounded-xl">
+                  아직 기록된 근무 일정이 없습니다. 일정을 추가하면 이곳에 타임라인이 쌓입니다.
+                </div>
+              )}
+            </div>
+          </div>
+
+        </div>
+      </main>
+      
+      {/* 푸터 겸 후원 유도 구역 */}
+      <footer className="max-w-7xl mx-auto mt-12 text-center text-xs text-slate-400 border-t border-slate-200 pt-6">
+        <p>© 2026 뚝딱 알바 캘린더. All rights reserved. | 이 서비스는 개인정보를 수집하지 않으며 서버비가 들지 않는 청정 웹서비스입니다.</p>
+        <p className="mt-2 text-slate-500 font-medium cursor-pointer hover:text-slate-800 transition">
+          ☕ 이 프로그램이 매달 정산에 도움이 되셨다면? <span className="underline">개발자에게 커피 한 잔 후원하기</span>
+        </p>
+      </footer>
+    </div>
+  );
+}
